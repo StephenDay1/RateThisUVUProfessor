@@ -3,6 +3,32 @@
 
 let sharedRatingPopup = null;
 let sharedPopupHideTimeout = null;
+let extensionContextInvalidated = false;
+let findProfessorsTimeout = null;
+
+/** True when this content script can still talk to the extension (false after reload/update). */
+function isExtensionContextValid() {
+    try {
+        return Boolean(chrome.runtime?.id);
+    } catch {
+        return false;
+    }
+}
+
+function handleInvalidatedExtensionContext() {
+    if (extensionContextInvalidated) {
+        return;
+    }
+    extensionContextInvalidated = true;
+    try {
+        observer.disconnect();
+    } catch {
+        // Observer may not exist yet during early init.
+    }
+    console.warn(
+        "Rate This UVU Professor: extension was reloaded. Refresh this page to restore ratings."
+    );
+}
 
 function escapeHTML(value) {
     return String(value)
@@ -109,24 +135,52 @@ function bindProfessorInteractions(element) {
     element.dataset.rtbypBound = "true";
 }
 
+function getProfessorDisplayName(element, force = false) {
+    const existingNameSpan = element.querySelector("span");
+    return (force && existingNameSpan ? existingNameSpan.textContent : element.textContent).trim();
+}
+
 async function get_rating(elements, options = {}) {
     const { force = false } = options;
+    if (extensionContextInvalidated || !isExtensionContextValid()) {
+        handleInvalidatedExtensionContext();
+        return;
+    }
+
     observer.disconnect(); // Stop observing while we update the page to avoid infinite loops
     
     for (const element of elements) {
-        console.log("Element:", element);
-        if (!force && element.classList.contains('newly-added')) {
+        if (extensionContextInvalidated || !isExtensionContextValid()) {
+            handleInvalidatedExtensionContext();
+            break;
+        }
+
+        const professorName = getProfessorDisplayName(element, force);
+
+        // Skip cells we already rated unless the name changed or a force refresh was requested.
+        if (
+            !force &&
+            element.dataset.rtbypBound === "true" &&
+            element.dataset.rtbypName === professorName
+        ) {
             continue;
         }
 
-        const existingNameSpan = element.querySelector('span');
-        let professorName = (force && existingNameSpan ? existingNameSpan.textContent : element.textContent).trim();
         console.log("Professor Name:", professorName);
         if (professorName !== "Not Assigned" && professorName !== "TBD" && professorName !== "") {
             let score = 0;
 
             // 1. Check local storage first to save on API calls
-            const professorCachedData = await chrome.storage.local.get(professorName);
+            let professorCachedData;
+            try {
+                professorCachedData = await chrome.storage.local.get(professorName);
+            } catch (err) {
+                if (String(err?.message || err).includes("Extension context invalidated")) {
+                    handleInvalidatedExtensionContext();
+                    break;
+                }
+                throw err;
+            }
             
             let professorData = null;
             let needsUpdate = true;
@@ -153,14 +207,30 @@ async function get_rating(elements, options = {}) {
                     // 20ms delay to obey RMP robots.txt crawl-delay
                     await new Promise(resolve => setTimeout(resolve, 20));
 
-                    const rawResponse = await new Promise((resolve) => {
-                        chrome.runtime.sendMessage(
-                            { action: "findProfessor", name: professorName },
-                            (res) => resolve(res)
-                        );
+                    if (!isExtensionContextValid()) {
+                        handleInvalidatedExtensionContext();
+                        break;
+                    }
+
+                    const rawResponse = await new Promise((resolve, reject) => {
+                        try {
+                            chrome.runtime.sendMessage(
+                                { action: "findProfessor", name: professorName },
+                                (res) => {
+                                    const lastError = chrome.runtime.lastError;
+                                    if (lastError) {
+                                        reject(new Error(lastError.message));
+                                        return;
+                                    }
+                                    resolve(res);
+                                }
+                            );
+                        } catch (err) {
+                            reject(err);
+                        }
                     });
 
-                    const ratingData = rawResponse.rating; 
+                    const ratingData = rawResponse?.rating; 
 
                     // 1. Combine everything into one flat object
                     professorData = {
@@ -181,6 +251,10 @@ async function get_rating(elements, options = {}) {
                         await chrome.storage.local.set({ [professorName]: professorData });
                     }
                 } catch (err) {
+                    if (String(err?.message || err).includes("Extension context invalidated")) {
+                        handleInvalidatedExtensionContext();
+                        break;
+                    }
                     console.error("Error communicating with background script:", err);
                     score = 0;
                 }
@@ -191,7 +265,6 @@ async function get_rating(elements, options = {}) {
             const color = scoreValue >= 4 ? "#7ff6c3" : scoreValue >= 3 ? "#fff170" : scoreValue > 0 ? "#ff9c9c" : "#cccccc";
             const profileUrl = professorData?.url || `https://www.ratemyprofessors.com/search/professors?q=${encodeURIComponent(professorName)}&sid=18458`;
 
-            // Temporary fix: preserve BYU's original DOM node so semester switching can update text.
             // Only apply visual score indicators to the existing element.
             element.style.borderLeft = `5px solid ${color}`;
             element.style.backgroundColor = '#f7f7f7';
@@ -202,6 +275,7 @@ async function get_rating(elements, options = {}) {
             element.style.color = "#000";
 
             element.dataset.rtbypUrl = profileUrl;
+            element.dataset.rtbypName = professorName;
             element.dataset.rtbypPayload = JSON.stringify({
                 score: scoreValue,
                 rating: professorData?.rating || "N/A",
@@ -221,6 +295,7 @@ async function get_rating(elements, options = {}) {
             element.style.paddingBottom = "0";
             element.dataset.rtbypUrl = null;
             element.dataset.rtbypPayload = null;
+            element.dataset.rtbypName = null;
             element.dataset.rtbypBound = null;
             element.style.cursor = "default";
             element.style.color = "#666";
@@ -228,90 +303,86 @@ async function get_rating(elements, options = {}) {
         }
     }
     
-    // Resume observing after updates are done
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true
-    }); 
+    // Resume observing after updates are done (unless the extension was reloaded)
+    if (!extensionContextInvalidated && isExtensionContextValid()) {
+        observer.observe(document.body, {
+            childList: true,
+            subtree: true
+        });
+    }
 }
 
 console.log("Rate This UVU Professor is active!");
 
-let eliminateAlerts = true;
-
-async function loadEliminateAlertsSetting() {
-    const { eliminateAlerts: stored = true } = await chrome.storage.local.get({
-        eliminateAlerts: true,
-    });
-    eliminateAlerts = Boolean(stored);
-}
-
-function applyAlertCleanup() {
-    if (!eliminateAlerts) {
-        return;
-    }
-
-    const betaBar = document.querySelector('.betaTestBar');
-    if (betaBar && betaBar.style.visibility !== 'hidden') {
-        betaBar.style.visibility = 'hidden';
-        // Eliminate gap where alert was
-        const mainContent = document.querySelector('.mainContentRoot');
-        if (mainContent) {
-            mainContent.style.marginTop = '100px';
+try {
+    chrome.storage.onChanged.addListener((changes, areaName) => {
+        if (extensionContextInvalidated || !isExtensionContextValid()) {
+            handleInvalidatedExtensionContext();
+            return;
         }
+        if (areaName !== "local" || !changes.eliminateAlerts) {
+            return;
+        }
+        eliminateAlerts = Boolean(changes.eliminateAlerts.newValue);
+    });
+} catch (err) {
+    if (String(err?.message || err).includes("Extension context invalidated")) {
+        handleInvalidatedExtensionContext();
+    } else {
+        throw err;
     }
-    const notifications = document.querySelectorAll('.resultNotificationRoot');
-    notifications.forEach(n => n.remove());
 }
 
-// let hasPromotionBanner = false;
-
-// function applyPromotionBanner() {
-//     const promotionBanner = document.createElement("article");
-//     promotionBanner.classList.add("promotion-banner");
-//     promotionBanner.innerHTML = `
-//         <p style="margin-right: 10px;">Enjoying <span style="font-weight: bold;">Rate This BYU Professor</span>? Consider leaving a review or sharing with a friend!</p>
-//         <a style="color: #fff; text-decoration: underline;" href="https://chromewebstore.google.com/detail/bdhjildnnfjkjlejbbjonkkegojchgha?utm_source=item-share-cb" target="_blank">Chrome Web Store</a>
-//     `;
-//     promotionBanner.style.position = "fixed";
-//     promotionBanner.style.zIndex = "2147483647";
-//     promotionBanner.style.bottom = "0";
-//     promotionBanner.style.left = "0";
-//     promotionBanner.style.width = "100%";
-//     promotionBanner.style.padding = "10px";
-//     promotionBanner.style.textAlign = "center";
-//     promotionBanner.style.display = "flex";
-//     promotionBanner.style.justifyContent = "center";
-//     promotionBanner.style.alignItems = "center";
-//     promotionBanner.style.color = "#fff";
-//     promotionBanner.style.backgroundColor = "#002e5d";
-
-//     const header = document.getElementsByClassName('stickyHeader')
-//     if (header && !hasPromotionBanner) {
-//         console.log("Header found:", header);
-//         console.log(header.item(0).appendChild(promotionBanner));
-//         // header[0].appendChild(promotionBanner);
-//         hasPromotionBanner = true;
-//     }
-//     // document.body.appendChild(promotionBanner);
-// }
-
-chrome.storage.onChanged.addListener((changes, areaName) => {
-    if (areaName !== "local" || !changes.eliminateAlerts) {
-        return;
+function isExtensionOwnedNode(node) {
+    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
+        return false;
     }
-    eliminateAlerts = Boolean(changes.eliminateAlerts.newValue);
-    applyAlertCleanup();
-});
+    return Boolean(
+        node.classList?.contains("rtbyp-rating-popup") ||
+        node.closest?.(".rtbyp-rating-popup") ||
+        node.classList?.contains("promotion-banner") ||
+        node.closest?.(".promotion-banner")
+    );
+}
 
-loadEliminateAlertsSetting().then(applyAlertCleanup);
+/** True when a mutation only touches our injected UI (e.g. hover popup). */
+function isExtensionOwnedMutation(mutation) {
+    if (isExtensionOwnedNode(mutation.target)) {
+        return true;
+    }
+
+    const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
+    if (changedNodes.length === 0) {
+        return false;
+    }
+
+    return changedNodes.every(
+        (node) => node.nodeType !== Node.ELEMENT_NODE || isExtensionOwnedNode(node)
+    );
+}
+
+function scheduleFindProfessors() {
+    clearTimeout(findProfessorsTimeout);
+    findProfessorsTimeout = setTimeout(() => {
+        tryFindingProfessors();
+    }, 100);
+}
 
 const observer = new MutationObserver(function(mutations) {
-    detectUrlChange();
-    tryFindingProfessors();
+    if (extensionContextInvalidated || !isExtensionContextValid()) {
+        handleInvalidatedExtensionContext();
+        return;
+    }
 
-    // UI Cleanup for MyMap (Hide alerts)
-    applyAlertCleanup();
+    // Hovering professors rewrites popup innerHTML; ignore those (and banner) mutations.
+    if (mutations.every(isExtensionOwnedMutation)) {
+        return;
+    }
+
+    detectUrlChange();
+    scheduleFindProfessors();
+
+    // Show promotion banner if it should be shown
     applyPromotionBanner();
 });
 
@@ -341,6 +412,7 @@ function getCourseProfessorCells() {
             const clean = cell.cloneNode(true);
             clean.removeAttribute("data-rtbyp-url");
             clean.removeAttribute("data-rtbyp-payload");
+            clean.removeAttribute("data-rtbyp-name");
             clean.removeAttribute("data-rtbyp-bound");
             clean.style.borderLeft = "";
             clean.style.backgroundColor = "";
@@ -366,7 +438,7 @@ async function tryFindingProfessors(options = {}) {
         console.log(professorCells);
         await get_rating(professorCells, { force: forceRefresh });
         return;
-    } else if (path.includes("schedules/")) {
+    } else if (path.includes("schedules/") || path.includes("currentschedule") || path.includes("cart")) {
         console.log("schedules");
         // const professorCells = getScheduleProfessorCells();
         const professorCells = document.querySelectorAll(".css-14x2cgx-tabletDescrCss-descrCss > :nth-child(2)");

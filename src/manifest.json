@@ -1,7 +1,7 @@
 {
     "name": "Rate This UVU Professor",
     "description": "Integration of Rate My Professors into UVU's Schedule Planner.",
-    "version": "1.0.0",
+    "version": "1.1.0",
     "manifest_version": 3,
     "action": {
         "default_popup": "popup/popup.html",

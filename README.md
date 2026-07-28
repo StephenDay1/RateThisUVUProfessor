@@ -1,5 +1,5 @@
-# RateThisBYUProfessor
-A simple Chrome extension adding integration of Rate My Professors into BYU's MyMAP!
+# RateThisUVUProfessor
+A simple Chrome extension adding integration of Rate My Professors into UVU's Schedule Planner!
 
 ## Easily view scores and other information from [Rate My Professors](https://www.ratemyprofessors.com/) within MyMAP itself
 
@@ -16,6 +16,6 @@ If we can't find it, you're still only one click away from searching for them yo
 
 ![Image](./src/images/RateMyProfessorsResultsNoRatingFound.png)
 
-### Authors
+### Author
 
-Stephen Day and GWStaten
+Stephen Day

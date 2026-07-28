@@ -15,12 +15,20 @@ function closePromotionBanner() {
 }
 
 // Check if the banner has been closed and the date it was closed.
+// On first install (no closed date yet), seed a date one week ago so the
+// banner waits for the installation cooldown instead of showing immediately.
 async function getBannerClosedStatus() {
     const result = await chrome.storage.local.get({ "promotionBannerClosed": false, "promotionBannerClosedDate": null });
-    if (result.promotionBannerClosed) {
-        return {closed: true, closedDate: result.promotionBannerClosedDate};
+    if (result.promotionBannerClosedDate) {
+        return { closed: true, closedDate: result.promotionBannerClosedDate };
     }
-    return {closed: false, closedDate: null};
+
+    const weekAgo = new Date(Date.now() - 1000 * 60 * 60 * 24 * 7).toISOString();
+    chrome.storage.local.set({
+        "promotionBannerClosed": true,
+        "promotionBannerClosedDate": weekAgo,
+    });
+    return { closed: true, closedDate: weekAgo };
 }
 
 // Create the promotion banner and add it to the page.
@@ -28,7 +36,7 @@ function createPromotionBanner() {
     const promotionBanner = document.createElement("article");
     promotionBanner.classList.add("promotion-banner");
     promotionBanner.innerHTML = `
-        <p style="margin-right: 10px;">Enjoying <span style="font-weight: bold;">Rate This BYU Professor</span>? Consider leaving a review or sharing it with a friend!</p>
+        <p style="margin-right: 10px; margin-bottom: 0;">Enjoying <span style="font-weight: bold;">Rate This UVU Professor</span>? Consider leaving a review or sharing it with a friend!</p>
     `;
     promotionBanner.style.position = "fixed";
     promotionBanner.style.zIndex = "2147483647";
@@ -40,15 +48,15 @@ function createPromotionBanner() {
     promotionBanner.style.display = "flex";
     promotionBanner.style.justifyContent = "center";
     promotionBanner.style.alignItems = "center";
-    promotionBanner.style.color = "#fff";
-    promotionBanner.style.backgroundColor = "#002e5d";
+    promotionBanner.style.color = "#000";
+    promotionBanner.style.backgroundColor = "rgb(62, 138, 73)";
 
     const linkButton = document.createElement("button");
     // TODO: add arrow icon to button
     linkButton.innerHTML = "Chrome Web Store <span style='font-size: 12px;'>➤</span>";
-    linkButton.style.color = "#002e5d";
-    linkButton.style.backgroundColor = "#fff";
-    linkButton.style.border = "none";
+    linkButton.style.color = "#000";
+    linkButton.style.backgroundColor = "rgb(62, 138, 73)";
+    linkButton.style.border = "1px solid #000";
     linkButton.style.borderRadius = "5px";
     linkButton.style.padding = "5px 10px";
     linkButton.style.fontSize = "14px";
@@ -69,13 +77,14 @@ function createPromotionBanner() {
     closeButton.style.position = "absolute";
     closeButton.style.top = "0";
     closeButton.style.right = "0";
-    closeButton.style.color = "#fff";
+    closeButton.style.color = "#000";
     closeButton.style.backgroundColor = "transparent";
-    closeButton.style.border = "#fff 1px solid";
-    closeButton.style.borderRadius = "5px";
-    closeButton.style.padding = "0px 5px";
+    // closeButton.style.border = "#000 1px solid";
+    // closeButton.style.borderRadius = "5px";
+    closeButton.style.border = "none";
+    closeButton.style.padding = "0px 10px";
     closeButton.style.fontSize = "20px";
-    // closeButton.style.fontWeight = "bold";
+    closeButton.style.fontWeight = "bold";
     closeButton.style.cursor = "pointer";
     closeButton.addEventListener("click", () => {
         promotionBanner.style.display = "none";
@@ -83,7 +92,7 @@ function createPromotionBanner() {
     });
     promotionBanner.appendChild(closeButton);
 
-    const header = document.getElementsByClassName('stickyHeader');
+    const header = document.getElementsByClassName('navbar');
     if (header && header.length > 0) {
         header.item(0).appendChild(promotionBanner);
     }
