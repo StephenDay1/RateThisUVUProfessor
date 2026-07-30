@@ -66,7 +66,7 @@ function createPromotionBanner() {
     linkButton.style.margin = "0 5px";
     linkButton.style.cursor = "pointer";
     linkButton.addEventListener("click", () => {
-        window.open("https://chromewebstore.google.com/detail/bdhjildnnfjkjlejbbjonkkegojchgha?utm_source=item-share-cb", "_blank");
+        window.open("https://chromewebstore.google.com/detail/bdhjildnnfjkjlejbbjonkkegojchgha?utm_source=internal-banner", "_blank");
         closePromotionBanner();
     });
     promotionBanner.appendChild(linkButton);
