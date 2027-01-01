@@ -1,8 +1,17 @@
 {
     "name": "Rate This UVU Professor",
     "description": "Integration of Rate My Professors into UVU's Schedule Planner.",
-    "version": "1.1.1",
+    "version": "1.2.0",
     "manifest_version": 3,
+    "browser_specific_settings": {
+        "gecko": {
+            "id": "rate-this-uvu-professor@stephen-day1.github.io",
+            "strict_min_version": "140.0",
+            "data_collection_permissions": {
+                "required": ["websiteContent"]
+            }
+        }
+    },
     "action": {
         "default_popup": "popup/popup.html",
         "default_icon": "images/LogoLarge.png"
@@ -20,13 +29,15 @@
         "https://www.ratemyprofessors.com/*"
     ],
     "background": {
-        "service_worker": "scripts/scrape.js"
+        "service_worker": "scripts/scrape.js",
+        "scripts": ["scripts/scrape.js"]
     },
     "content_scripts": [
         {
             "js": [
                 "banner/promotion-banner.js",
-                "scripts/get_rating.js"
+                "scripts/get_rating.js",
+                "scripts/main.js"
             ],
             "css": [
                 "scripts/injected-styles.css"

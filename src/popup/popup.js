@@ -1,36 +1,18 @@
-const SETTINGS_KEYS = new Set(["eliminateAlerts"]);
-
 function setStatus(message) {
   const el = document.getElementById("status");
   if (!el) return;
   el.textContent = message ?? "";
 }
 
-function isCachedProfessorEntry(key, value) {
-  return !SETTINGS_KEYS.has(key) && value && typeof value === "object" && "date" in value;
-}
-
-async function loadSettings() {
-  const toggle = document.getElementById("eliminateAlertsToggle");
-  if (!toggle) return;
-
-  const { eliminateAlerts = false } = await chrome.storage.local.get({
-    eliminateAlerts: false,
-  });
-  toggle.checked = Boolean(eliminateAlerts);
-}
-
-async function saveEliminateAlerts(enabled) {
-  await chrome.storage.local.set({ eliminateAlerts: Boolean(enabled) });
+function isCachedProfessorEntry(value) {
+  return Boolean(value) && typeof value === "object" && typeof value.date === "number";
 }
 
 async function refreshCacheUI() {
   const button = document.getElementById("clearCacheButton");
 
   const all = await chrome.storage.local.get(null);
-  const count = Object.entries(all).filter(([key, value]) =>
-    isCachedProfessorEntry(key, value)
-  ).length;
+  const count = Object.values(all).filter(isCachedProfessorEntry).length;
 
   if (button) {
     button.textContent = `Clear cached ratings (${count})`;
@@ -45,7 +27,7 @@ async function clearCache() {
   try {
     const before = await chrome.storage.local.get(null);
     const keysToRemove = Object.entries(before)
-      .filter(([key, value]) => isCachedProfessorEntry(key, value))
+      .filter(([, value]) => isCachedProfessorEntry(value))
       .map(([key]) => key);
 
     if (keysToRemove.length > 0) {
@@ -67,24 +49,11 @@ async function clearCache() {
 
 document.addEventListener("DOMContentLoaded", async () => {
   try {
-    await loadSettings();
     await refreshCacheUI();
   } catch (e) {
     const button = document.getElementById("clearCacheButton");
     if (button) button.style.display = "none";
     setStatus(`Could not read cache: ${e?.message ?? String(e)}`);
-  }
-
-  const toggle = document.getElementById("eliminateAlertsToggle");
-  if (toggle) {
-    toggle.addEventListener("change", async () => {
-      try {
-        await saveEliminateAlerts(toggle.checked);
-        setStatus(toggle.checked ? "MyMap alerts hidden." : "MyMap alerts shown.");
-      } catch (e) {
-        setStatus(`Failed to save setting: ${e?.message ?? String(e)}`);
-      }
-    });
   }
 
   const button = document.getElementById("clearCacheButton");

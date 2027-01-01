@@ -2,4 +2,7 @@
 !.gitignore
 !*.md
 !/src/
-src/.DS_Store
+!/.github/
+!/.github/**
+!/release.sh
+.DS_Store

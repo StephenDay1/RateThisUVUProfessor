@@ -16,6 +16,11 @@ If we can't find it, you're still only one click away from searching for them yo
 
 ![Image](./src/images/RateMyProfessorsResultsNoRatingFound.png)
 
+## Releasing
+1. Update `version` in `src/manifest.json`, then commit and push.
+2. Run `./release.sh <version>`. It tags the commit, and GitHub Actions attaches the zip to a new release.
+3. Upload that zip to the Chrome Web Store and Firefox Add-ons.
+
 ### Author
 
 Stephen Day

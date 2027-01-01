@@ -51,16 +51,15 @@ async function fetchRating(fullName) {
     if (trimmedName.includes(',')) {
         const [rawLast, rawRest = ''] = trimmedName.split(',');
         lastName = rawLast.trim().toLowerCase();
-        // Removes middle initials: "John P Smith" -> "John Smith"
-        const restClean = rawRest.replace(/\s[A-Z]\s/gi, ' ').trim();
-        const firstParts = restClean.split(/\s+/).filter(Boolean);
+        // Only the first given name or initial is used: "Smith, John P." -> "John", "Lee, D. J." -> "D"
+        const firstParts = rawRest.replace(/\./g, ' ').split(/\s+/).filter(Boolean);
         if (!lastName || firstParts.length === 0) {
             return { rating: "N/A", message: "Invalid Name" };
         }
         firstName = firstParts[0].toLowerCase();
     } else {
-        // Removes middle initials: "Mike P Jones" -> "Mike Jones"
-        const cleanSearchName = trimmedName.replace(/\s[A-Z]\s/gi, ' ').trim();
+        // Strips periods, then removes middle initials: "Mike P. Jones" -> "Mike Jones"
+        const cleanSearchName = trimmedName.replace(/\./g, ' ').replace(/\s+/g, ' ').replace(/\s[A-Z]\s/gi, ' ').trim();
         const nameParts = cleanSearchName.split(/\s+/).filter(Boolean);
         if (nameParts.length < 2) return { rating: "N/A", message: "Invalid Name" };
         firstName = nameParts[0].toLowerCase();
@@ -258,9 +257,9 @@ async function fetchRating(fullName) {
             const rFirst = t.node.firstName.toLowerCase();
             const rLast = t.node.lastName.toLowerCase();
             
-            // Normalize names (remove spaces/hyphens) for "Xianjin" vs "Xian Jin"
-            const normRFirst = rFirst.replace(/[\s-]/g, '');
-            const normSearchFirst = firstName.replace(/[\s-]/g, '');
+            // Normalize names (keep letters only) for "Xianjin" vs "Xian Jin" and "D J" vs "DJ"
+            const normRFirst = rFirst.replace(/[^\p{L}]/gu, '');
+            const normSearchFirst = firstName.replace(/[^\p{L}]/gu, '');
 
             // MATCHING CRITERIA:
             
@@ -269,12 +268,15 @@ async function fetchRating(fullName) {
             if (!lastMatch) return false;
 
             // B. First Name Fuzzy Match ("Xianjin" match)
-            const fuzzyFirstMatch = normRFirst.includes(normSearchFirst) || 
-                                   normSearchFirst.includes(normRFirst);
+            // Skipped for single initials, which would match any name containing that letter
+            const fuzzyFirstMatch = normSearchFirst.length > 1 && normRFirst.length > 1 &&
+                                   (normRFirst.includes(normSearchFirst) ||
+                                    normSearchFirst.includes(normRFirst));
 
             // C. Initial Match ("G Lloyd" match)
-            // Checks if the MyMap first name is just an initial of the RMP first name
-            const isInitialMatch = firstName.length === 1 && rFirst.startsWith(firstName);
+            // Checks if either first name is just an initial of the other
+            const isInitialMatch = (normSearchFirst.length === 1 && normRFirst.startsWith(normSearchFirst)) ||
+                                   (normRFirst.length === 1 && normSearchFirst.startsWith(normRFirst));
 
             return fuzzyFirstMatch || isInitialMatch;
         });

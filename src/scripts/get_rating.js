@@ -4,7 +4,6 @@
 let sharedRatingPopup = null;
 let sharedPopupHideTimeout = null;
 let extensionContextInvalidated = false;
-let findProfessorsTimeout = null;
 
 /** True when this content script can still talk to the extension (false after reload/update). */
 function isExtensionContextValid() {
@@ -21,13 +20,26 @@ function handleInvalidatedExtensionContext() {
     }
     extensionContextInvalidated = true;
     try {
-        observer.disconnect();
+        pauseObserver();
     } catch {
         // Observer may not exist yet during early init.
     }
     console.warn(
         "Rate This UVU Professor: extension was reloaded. Refresh this page to restore ratings."
     );
+}
+
+function ratingCacheTtlMs() {
+    return 7 * 24 * 60 * 60 * 1000;
+}
+
+// Ratings are the only stored objects with a numeric date; settings are plain values.
+function isCachedProfessorEntry(value) {
+    return Boolean(value) && typeof value === "object" && typeof value.date === "number";
+}
+
+function isStaleRatingCacheEntry(value, now = Date.now()) {
+    return isCachedProfessorEntry(value) && (now - value.date > ratingCacheTtlMs());
 }
 
 function escapeHTML(value) {
@@ -147,7 +159,7 @@ async function get_rating(elements, options = {}) {
         return;
     }
 
-    observer.disconnect(); // Stop observing while we update the page to avoid infinite loops
+    pauseObserver(); // Stop observing while we update the page to avoid infinite loops
     
     for (const element of elements) {
         if (extensionContextInvalidated || !isExtensionContextValid()) {
@@ -185,14 +197,10 @@ async function get_rating(elements, options = {}) {
             let professorData = null;
             let needsUpdate = true;
 
-            // If we have data for this professor, check if it's stale.
+            // Entries older than 7 days are ignored and fetched again.
             if (Object.keys(professorCachedData).length > 0) {
                 const storedEntry = professorCachedData[professorName];
-                // If data is older than 3 days, we update it
-                const daysTilStale = 7;
-                if (storedEntry.date && (Date.now() - storedEntry.date > 1000 * 60 * 60 * 24 * daysTilStale)) {
-                    // console.log(`${professorName}: Cached data is older than ${daysTilStale} days. Updating...`);
-                } else {
+                if (!isStaleRatingCacheEntry(storedEntry)) {
                     professorData = storedEntry;
                     needsUpdate = false;
                     // console.log(`Using cached data for ${professorName}:`, professorData);
@@ -303,211 +311,6 @@ async function get_rating(elements, options = {}) {
         }
     }
     
-    // Resume observing after updates are done (unless the extension was reloaded)
-    if (!extensionContextInvalidated && isExtensionContextValid()) {
-        observer.observe(document.body, {
-            childList: true,
-            subtree: true
-        });
-    }
+    // Resume observing after updates are done
+    resumeObserver();
 }
-
-console.log("Rate This UVU Professor is active!");
-
-try {
-    chrome.storage.onChanged.addListener((changes, areaName) => {
-        if (extensionContextInvalidated || !isExtensionContextValid()) {
-            handleInvalidatedExtensionContext();
-            return;
-        }
-        if (areaName !== "local" || !changes.eliminateAlerts) {
-            return;
-        }
-        eliminateAlerts = Boolean(changes.eliminateAlerts.newValue);
-    });
-} catch (err) {
-    if (String(err?.message || err).includes("Extension context invalidated")) {
-        handleInvalidatedExtensionContext();
-    } else {
-        throw err;
-    }
-}
-
-function isExtensionOwnedNode(node) {
-    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
-        return false;
-    }
-    return Boolean(
-        node.classList?.contains("rtbyp-rating-popup") ||
-        node.closest?.(".rtbyp-rating-popup") ||
-        node.classList?.contains("promotion-banner") ||
-        node.closest?.(".promotion-banner")
-    );
-}
-
-/** True when a mutation only touches our injected UI (e.g. hover popup). */
-function isExtensionOwnedMutation(mutation) {
-    if (isExtensionOwnedNode(mutation.target)) {
-        return true;
-    }
-
-    const changedNodes = [...mutation.addedNodes, ...mutation.removedNodes];
-    if (changedNodes.length === 0) {
-        return false;
-    }
-
-    return changedNodes.every(
-        (node) => node.nodeType !== Node.ELEMENT_NODE || isExtensionOwnedNode(node)
-    );
-}
-
-function scheduleFindProfessors() {
-    clearTimeout(findProfessorsTimeout);
-    findProfessorsTimeout = setTimeout(() => {
-        tryFindingProfessors();
-    }, 100);
-}
-
-const observer = new MutationObserver(function(mutations) {
-    if (extensionContextInvalidated || !isExtensionContextValid()) {
-        handleInvalidatedExtensionContext();
-        return;
-    }
-
-    // Hovering professors rewrites popup innerHTML; ignore those (and banner) mutations.
-    if (mutations.every(isExtensionOwnedMutation)) {
-        return;
-    }
-
-    detectUrlChange();
-    scheduleFindProfessors();
-
-    // Show promotion banner if it should be shown
-    applyPromotionBanner();
-});
-
-observer.observe(document.body, {
-    childList: true,
-    subtree: true
-});
-
-function getCourseProfessorCells() {
-    const professorCells = [];
-
-    for (const row of document.querySelectorAll("tr")) {
-        // Instructor and meeting-place both use hideOnMobileCss; instructor is always first.
-        const hideOnMobileCells = row.querySelectorAll(":scope > .css-1p12g40-cellCss-hideOnMobileCss");
-        if (hideOnMobileCells.length === 0) {
-            continue;
-        }
-
-        professorCells.push(hideOnMobileCells[0]);
-
-        // Clear rating chrome from meeting-place cells if an older build tagged them.
-        for (let i = 1; i < hideOnMobileCells.length; i++) {
-            const cell = hideOnMobileCells[i];
-            if (cell.dataset.rtbypBound !== "true") {
-                continue;
-            }
-            const clean = cell.cloneNode(true);
-            clean.removeAttribute("data-rtbyp-url");
-            clean.removeAttribute("data-rtbyp-payload");
-            clean.removeAttribute("data-rtbyp-name");
-            clean.removeAttribute("data-rtbyp-bound");
-            clean.style.borderLeft = "";
-            clean.style.backgroundColor = "";
-            clean.style.paddingLeft = "";
-            clean.style.paddingTop = "";
-            clean.style.paddingBottom = "";
-            clean.style.borderRadius = "";
-            clean.style.color = "";
-            clean.style.cursor = "";
-            cell.replaceWith(clean);
-        }
-    }
-
-    return professorCells;
-}
-
-async function tryFindingProfessors(options = {}) {
-    const { forceRefresh = false } = options;
-    const path = window.location.pathname;
-    if (path.includes("courses/")) {
-        console.log("courses");
-        const professorCells = getCourseProfessorCells();
-        console.log(professorCells);
-        await get_rating(professorCells, { force: forceRefresh });
-        return;
-    } else if (path.includes("schedules/") || path.includes("currentschedule") || path.includes("cart")) {
-        console.log("schedules");
-        // const professorCells = getScheduleProfessorCells();
-        const professorCells = document.querySelectorAll(".css-14x2cgx-tabletDescrCss-descrCss > :nth-child(2)");
-        console.log(professorCells);
-        await get_rating(professorCells, { force: forceRefresh });
-        return;
-    }
-    // if (fragment === "/") {
-    //     // Dashboard / Home page
-    //     // Check if registering for future term or viewing past term.
-    //     const classListingElements = document.querySelectorAll(".cdSectionRoot");
-    //     if (!classListingElements || classListingElements.length === 0) {
-    //         return;
-    //     }
-    //     if (!forceRefresh && Array.from(classListingElements).some(el => el.attributes['rated-already'] && el.attributes['rated-already'].value === "true")) {
-    //         return;
-    //     }
-    //     // console.log("Class listing elements found:", classListingElements);
-    //     for (const el of classListingElements) {
-    //         el.setAttribute("rated-already", "true");
-    //     }
-    //     const isRegistrationForFuture = classListingElements[0].closest('.cdRegCartDraggable') !== null;
-    //     if (isRegistrationForFuture) {
-    //         await get_rating(document.querySelectorAll(".cdSectionRoot > :nth-child(3 of .verticallyCentered)"), { force: forceRefresh });
-    //     } else {
-    //         await get_rating(document.querySelectorAll(".cdSectionRoot > :nth-child(3)"), { force: forceRefresh });
-    //     }
-    // } else if (fragment.includes("chooseASection")) {
-    //     // Registration / Class search
-    //     await get_rating(document.querySelectorAll(".sectionDetailsCol > h4"), { force: forceRefresh });
-    // }
-}
-
-let lastKnownUrl = window.location.href;
-
-function clearRatedAlreadyFlags() {
-    const ratedSections = document.querySelectorAll(".cdSectionRoot[rated-already='true']");
-    ratedSections.forEach((section) => section.removeAttribute("rated-already"));
-}
-
-function detectUrlChange() {
-    const currentUrl = window.location.href;
-    if (currentUrl === lastKnownUrl) {
-        return;
-    }
-
-    lastKnownUrl = currentUrl;
-    // console.log("URL changed, rerunning professor rating injection.");
-    clearRatedAlreadyFlags();
-
-    // Run immediately and then again shortly after to catch async SPA renders.
-    tryFindingProfessors({ forceRefresh: true });
-    setTimeout(() => tryFindingProfessors({ forceRefresh: true }), 500);
-    setTimeout(() => tryFindingProfessors({ forceRefresh: true }), 1500);
-}
-
-window.addEventListener("hashchange", detectUrlChange);
-window.addEventListener("popstate", detectUrlChange);
-
-const originalPushState = history.pushState;
-history.pushState = function(...args) {
-    const result = originalPushState.apply(this, args);
-    detectUrlChange();
-    return result;
-};
-
-const originalReplaceState = history.replaceState;
-history.replaceState = function(...args) {
-    const result = originalReplaceState.apply(this, args);
-    detectUrlChange();
-    return result;
-};
