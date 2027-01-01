@@ -5,6 +5,12 @@ let sharedRatingPopup = null;
 let sharedPopupHideTimeout = null;
 let extensionContextInvalidated = false;
 
+// Elements that already have our listeners. A WeakSet rather than a data attribute, because
+// pages can clone an element and its attributes without its listeners.
+const boundElements = new WeakSet();
+
+const UNASSIGNED_NAMES = new Set(["", "Not Assigned", "TBD", "TBA", "Staff"]);
+
 /** True when this content script can still talk to the extension (false after reload/update). */
 function isExtensionContextValid() {
     try {
@@ -20,12 +26,12 @@ function handleInvalidatedExtensionContext() {
     }
     extensionContextInvalidated = true;
     try {
-        pauseObserver();
+        stopObserving();
     } catch {
         // Observer may not exist yet during early init.
     }
     console.warn(
-        "Rate This UVU Professor: extension was reloaded. Refresh this page to restore ratings."
+        "Rate This University Professor: extension was reloaded. Refresh this page to restore ratings."
     );
 }
 
@@ -57,7 +63,7 @@ function getSharedRatingPopup() {
     }
 
     sharedRatingPopup = document.createElement("div");
-    sharedRatingPopup.className = "rtbyp-rating-popup";
+    sharedRatingPopup.className = "rtup-rating-popup";
     document.body.appendChild(sharedRatingPopup);
     return sharedRatingPopup;
 }
@@ -68,38 +74,39 @@ function renderPopupContent(payload) {
 
     if (payload.score > 0 && payload.rating !== "N/A") {
         const tagsHTML = (payload.tags && payload.tags.length > 0)
-            ? `<div class="rtbyp-tags-box">
-                ${payload.tags.slice(0, 3).map((tag) => `<span class="rtbyp-tag">${escapeHTML(tag)}</span>`).join("")}
+            ? `<div class="rtup-tags-box">
+                ${payload.tags.slice(0, 3).map((tag) => `<span class="rtup-tag">${escapeHTML(tag)}</span>`).join("")}
             </div>`
             : "";
 
         popup.innerHTML = `
-            <div class="rtbyp-popup-top-row">
-                <div class="rtbyp-score-box" style="background-color: ${color};">
+            <div class="rtup-popup-top-row">
+                <div class="rtup-score-box" style="background-color: ${color};">
                     ${payload.score.toFixed(1)}
                 </div>
-                <div class="rtbyp-info-panel">
-                    <div class="rtbyp-info-item"><strong>Difficulty:</strong> ${escapeHTML(payload.difficulty || "N/A")}</div>
-                    <div class="rtbyp-info-item"><strong>Would Take Again:</strong> ${escapeHTML(payload.wouldTakeAgain || "N/A")}</div>
-                    <div class="rtbyp-info-item">Based on ${escapeHTML(payload.numRatings || 0)} ratings.</div>
+                <div class="rtup-info-panel">
+                    <div class="rtup-info-item"><strong>Difficulty:</strong> ${escapeHTML(payload.difficulty || "N/A")}</div>
+                    <div class="rtup-info-item"><strong>Would Take Again:</strong> ${escapeHTML(payload.wouldTakeAgain || "N/A")}</div>
+                    <div class="rtup-info-item">Based on ${escapeHTML(payload.numRatings || 0)} ratings.</div>
                 </div>
             </div>
             ${tagsHTML}
         `;
     } else {
         popup.innerHTML = `
-            <div class="rtbyp-info-panel rtbyp-info-panel--centered">
-                <p class="rtbyp-empty-title">No Rating Found</p>
-                <p class="rtbyp-empty-subtitle">Click name to search manually.</p>
+            <div class="rtup-info-panel rtup-info-panel--centered">
+                <p class="rtup-empty-title">No Rating Found</p>
+                <p class="rtup-empty-subtitle">${escapeHTML(university.noRatingHint)}</p>
             </div>
         `;
     }
 }
 
-function bindProfessorInteractions(element) {
-    if (element.dataset.rtbypBound === "true") {
+function bindProfessorInteractions(element, isBox) {
+    if (boundElements.has(element)) {
         return;
     }
+    boundElements.add(element);
 
     const popup = getSharedRatingPopup();
 
@@ -109,9 +116,12 @@ function bindProfessorInteractions(element) {
     };
 
     const showPopup = (event) => {
+        if (!element.dataset.rtupPayload) {
+            return;
+        }
         clearTimeout(sharedPopupHideTimeout);
         try {
-            const payload = JSON.parse(element.dataset.rtbypPayload || "{}");
+            const payload = JSON.parse(element.dataset.rtupPayload || "{}");
             renderPopupContent(payload);
             updatePopupPosition(event);
             popup.style.display = "flex";
@@ -129,63 +139,77 @@ function bindProfessorInteractions(element) {
     };
 
     const openProfessorPage = (event) => {
-        const url = element.dataset.rtbypUrl;
+        const url = element.dataset.rtupUrl;
         if (!url) {
             return;
         }
 
+        // A box only adds to the page: links inside it, and its own clicks, still work.
+        if (isBox) {
+            if (!event.target.closest("a, button")) {
+                window.open(url, "_blank", "noopener,noreferrer");
+            }
+            return;
+        }
+
+        // Immediate, so the page's own click handler on the same element doesn't run too.
         event.preventDefault();
-        event.stopPropagation();
+        event.stopImmediatePropagation();
         window.open(url, "_blank", "noopener,noreferrer");
     };
 
     element.addEventListener("mouseenter", showPopup);
     element.addEventListener("mousemove", updatePopupPosition);
     element.addEventListener("mouseleave", hidePopup);
-    element.addEventListener("click", openProfessorPage);
-    element.style.cursor = "pointer";
-    element.dataset.rtbypBound = "true";
+    element.addEventListener("click", openProfessorPage, true);
 }
 
-function getProfessorDisplayName(element, force = false) {
-    const existingNameSpan = element.querySelector("span");
-    return (force && existingNameSpan ? existingNameSpan.textContent : element.textContent).trim();
+function ratingCacheKey(professorName) {
+    return `${university.id}:${professorName}`;
 }
 
-async function get_rating(elements, options = {}) {
+function professorSearchUrl(professorName) {
+    return `https://www.ratemyprofessors.com/search/professors?q=${encodeURIComponent(professorName)}&sid=${university.rmpSchoolId}`;
+}
+
+/** Rates a list of { element, name, isBox } from the current university's findInstructors(). */
+async function get_rating(instructors, options = {}) {
     const { force = false } = options;
     if (extensionContextInvalidated || !isExtensionContextValid()) {
         handleInvalidatedExtensionContext();
         return;
     }
 
-    pauseObserver(); // Stop observing while we update the page to avoid infinite loops
-    
-    for (const element of elements) {
+    // Professors looked up in this pass, so one without a rating isn't fetched once per row.
+    const lookedUp = new Map();
+
+    for (const { element, name: professorName, isBox = false } of instructors) {
+        // The page may have replaced this row while earlier ratings were loading.
+        if (!element.isConnected) {
+            continue;
+        }
+
         if (extensionContextInvalidated || !isExtensionContextValid()) {
             handleInvalidatedExtensionContext();
             break;
         }
 
-        const professorName = getProfessorDisplayName(element, force);
-
         // Skip cells we already rated unless the name changed or a force refresh was requested.
         if (
             !force &&
-            element.dataset.rtbypBound === "true" &&
-            element.dataset.rtbypName === professorName
+            boundElements.has(element) &&
+            element.dataset.rtupName === professorName
         ) {
             continue;
         }
 
-        console.log("Professor Name:", professorName);
-        if (professorName !== "Not Assigned" && professorName !== "TBD" && professorName !== "") {
-            let score = 0;
+        if (!UNASSIGNED_NAMES.has(professorName)) {
+            const cacheKey = ratingCacheKey(professorName);
 
             // 1. Check local storage first to save on API calls
             let professorCachedData;
             try {
-                professorCachedData = await chrome.storage.local.get(professorName);
+                professorCachedData = await chrome.storage.local.get(cacheKey);
             } catch (err) {
                 if (String(err?.message || err).includes("Extension context invalidated")) {
                     handleInvalidatedExtensionContext();
@@ -199,7 +223,7 @@ async function get_rating(elements, options = {}) {
 
             // Entries older than 7 days are ignored and fetched again.
             if (Object.keys(professorCachedData).length > 0) {
-                const storedEntry = professorCachedData[professorName];
+                const storedEntry = professorCachedData[cacheKey];
                 if (!isStaleRatingCacheEntry(storedEntry)) {
                     professorData = storedEntry;
                     needsUpdate = false;
@@ -207,6 +231,11 @@ async function get_rating(elements, options = {}) {
                 }
             }
             
+            if (needsUpdate && lookedUp.has(professorName)) {
+                professorData = lookedUp.get(professorName);
+                needsUpdate = false;
+            }
+
             if (needsUpdate) {
                 // 2. Fetch from RateMyProfessors via the Background Script
                 console.log(`Searching RMP for: ${professorName}`);
@@ -223,7 +252,7 @@ async function get_rating(elements, options = {}) {
                     const rawResponse = await new Promise((resolve, reject) => {
                         try {
                             chrome.runtime.sendMessage(
-                                { action: "findProfessor", name: professorName },
+                                { action: "findProfessor", name: professorName, schoolId: university.rmpSchoolId },
                                 (res) => {
                                     const lastError = chrome.runtime.lastError;
                                     if (lastError) {
@@ -250,13 +279,14 @@ async function get_rating(elements, options = {}) {
                         ...ratingData // This "spreads" all keys (id, department, url, etc.) into professorData
                     };
 
-                    professorData.url = professorData.url || `https://www.ratemyprofessors.com/search/professors?q=${encodeURIComponent(professorName)}&sid=18458`; // Fallback to UVU search if direct profile URL isn't available
+                    professorData.url = professorData.url || professorSearchUrl(professorName);
+                    lookedUp.set(professorName, professorData);
 
                     // console.log(`URL: ${professorData.url} | Rating for ${professorName}:`, professorData);
 
                     // 2. Cache the entire flattened object
                     if (professorData && professorData.rating && professorData.rating !== "N/A") {
-                        await chrome.storage.local.set({ [professorName]: professorData });
+                        await chrome.storage.local.set({ [cacheKey]: professorData });
                     }
                 } catch (err) {
                     if (String(err?.message || err).includes("Extension context invalidated")) {
@@ -264,27 +294,32 @@ async function get_rating(elements, options = {}) {
                         break;
                     }
                     console.error("Error communicating with background script:", err);
-                    score = 0;
                 }
             }
 
             // Determine color based on score
             const scoreValue = professorData?.score ?? 0;
             const color = scoreValue >= 4 ? "#7ff6c3" : scoreValue >= 3 ? "#fff170" : scoreValue > 0 ? "#ff9c9c" : "#cccccc";
-            const profileUrl = professorData?.url || `https://www.ratemyprofessors.com/search/professors?q=${encodeURIComponent(professorName)}&sid=18458`;
+            const profileUrl = professorData?.url || professorSearchUrl(professorName);
 
             // Only apply visual score indicators to the existing element.
-            element.style.borderLeft = `5px solid ${color}`;
             element.style.backgroundColor = '#f7f7f7';
-            element.style.paddingLeft = "6px";
-            element.style.paddingTop = "2px";
-            element.style.paddingBottom = "2px";
-            element.style.borderRadius = "4px";
-            element.style.color = "#000";
+            element.style.cursor = "pointer";
+            if (isBox) {
+                // An inset bar, so the page's own spacing and columns don't move.
+                element.style.boxShadow = `inset 5px 0 0 ${color}`;
+            } else {
+                element.style.borderLeft = `5px solid ${color}`;
+                element.style.paddingLeft = "6px";
+                element.style.paddingTop = "2px";
+                element.style.paddingBottom = "2px";
+                element.style.borderRadius = "4px";
+                element.style.color = "#000";
+            }
 
-            element.dataset.rtbypUrl = profileUrl;
-            element.dataset.rtbypName = professorName;
-            element.dataset.rtbypPayload = JSON.stringify({
+            element.dataset.rtupUrl = profileUrl;
+            element.dataset.rtupName = professorName;
+            element.dataset.rtupPayload = JSON.stringify({
                 score: scoreValue,
                 rating: professorData?.rating || "N/A",
                 difficulty: professorData?.difficulty || "N/A",
@@ -293,24 +328,15 @@ async function get_rating(elements, options = {}) {
                 tags: Array.isArray(professorData?.tags) ? professorData.tags : []
             });
 
-            bindProfessorInteractions(element);
-        } else {
-            // Remove the rating indicator if the professor name is not found
-            element.style.borderLeft = "none";
-            element.style.paddingLeft = "0";
-            element.style.borderRadius = "0";
-            element.style.paddingTop = "0";
-            element.style.paddingBottom = "0";
-            element.dataset.rtbypUrl = null;
-            element.dataset.rtbypPayload = null;
-            element.dataset.rtbypName = null;
-            element.dataset.rtbypBound = null;
-            element.style.cursor = "default";
-            element.style.color = "#666";
-            element.style.backgroundColor = "transparent";
+            bindProfessorInteractions(element, isBox);
+        } else if (boundElements.has(element)) {
+            // This element showed a professor before and no longer does, so undo the rating.
+            for (const property of ["boxShadow", "borderLeft", "backgroundColor", "paddingLeft", "paddingTop", "paddingBottom", "borderRadius", "color", "cursor"]) {
+                element.style[property] = "";
+            }
+            delete element.dataset.rtupUrl;
+            delete element.dataset.rtupPayload;
+            delete element.dataset.rtupName;
         }
     }
-    
-    // Resume observing after updates are done
-    resumeObserver();
 }

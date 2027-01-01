@@ -47,7 +47,49 @@ async function clearCache() {
   }
 }
 
+async function toggleUniversity(university, turnOn) {
+  const permissions = { origins: university.origins };
+  try {
+    // The background script starts or stops the university when its permission changes.
+    // Ask before awaiting anything else: browsers only allow this straight from a click.
+    const changed = turnOn
+      ? await chrome.permissions.request(permissions)
+      : await chrome.permissions.remove(permissions);
+    if (changed) {
+      setStatus(turnOn
+        ? `${university.name} is on.`
+        : `${university.name} is off. Refresh any open registration pages.`);
+    }
+  } catch (e) {
+    setStatus(`Could not change ${university.name}: ${e?.message ?? String(e)}`);
+  }
+  await renderUniversities();
+}
+
+async function renderUniversities() {
+  const list = document.getElementById("universities");
+  const rows = await Promise.all(UNIVERSITIES.map(async (university) => {
+    const row = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = university.name;
+    row.append(name);
+
+    const isOn = await chrome.permissions.contains({ origins: university.origins });
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = isOn ? "Turn off" : "Turn on";
+    button.setAttribute("aria-label", `${button.textContent} ${university.name}`);
+    button.addEventListener("click", () => toggleUniversity(university, !isOn));
+    row.append(button);
+    return { row, isOn };
+  }));
+  list.replaceChildren(...rows.map(({ row }) => row));
+  document.getElementById("universityHint").hidden = rows.some(({ isOn }) => isOn);
+}
+
 document.addEventListener("DOMContentLoaded", async () => {
+  renderUniversities().catch((e) => setStatus(`Could not load universities: ${e?.message ?? String(e)}`));
+
   try {
     await refreshCacheUI();
   } catch (e) {

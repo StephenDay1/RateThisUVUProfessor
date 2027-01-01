@@ -1,16 +1,24 @@
-<html>
+<!DOCTYPE html>
+<html lang="en">
     <head>
+        <meta charset="utf-8">
+        <title>Rate This University Professor</title>
         <link rel="stylesheet" href="popup.css">
     </head>
     <body>
-        <h1>Rate This UVU Professor</h1>
-        <p class="subtitle">Not affiliated with Utah Valley University or Rate My Professors.</p>
+        <h1>Rate This University Professor</h1>
+        <p class="subtitle">Not affiliated with any university or Rate My Professors.</p>
+
+        <h2>Your university</h2>
+        <p id="universityHint" class="subtitle" hidden>Turn on your university to see ratings on its registration pages.</p>
+        <ul id="universities" class="universities"></ul>
 
         <button id="clearCacheButton" type="button">
             Clear cached ratings
         </button>
 
         <p id="status" class="status" aria-live="polite"></p>
+        <script src="../universities/universities.js"></script>
         <script src="popup.js"></script>
     </body>
 </html>

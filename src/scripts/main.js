@@ -1,17 +1,16 @@
-console.log("Rate This UVU Professor is active!");
+// Watches the page and rates whatever instructors the current university finds.
+
+console.log("Rate This University Professor is active!");
 
 let findProfessorsTimeout = null;
 let staleCacheCleanup = Promise.resolve();
+let ratingInProgress = false;
+let rerunRequest = null;
 
 function isExtensionOwnedNode(node) {
-    if (!node || node.nodeType !== Node.ELEMENT_NODE) {
-        return false;
-    }
     return Boolean(
-        node.classList?.contains("rtbyp-rating-popup") ||
-        node.closest?.(".rtbyp-rating-popup") ||
-        node.classList?.contains("promotion-banner") ||
-        node.closest?.(".promotion-banner")
+        node?.nodeType === Node.ELEMENT_NODE &&
+        node.closest(".rtup-rating-popup, .promotion-banner")
     );
 }
 
@@ -38,6 +37,8 @@ function scheduleFindProfessors() {
     }, 100);
 }
 
+// Rating a professor only changes attributes, which this doesn't observe, so it can keep
+// watching while ratings load and never misses rows that are added in the meantime.
 const observer = new MutationObserver(function(mutations) {
     if (extensionContextInvalidated || !isExtensionContextValid()) {
         handleInvalidatedExtensionContext();
@@ -56,19 +57,8 @@ const observer = new MutationObserver(function(mutations) {
     applyPromotionBanner();
 });
 
-// Function declarations so get_rating.js can pause observation while it edits the page.
-function pauseObserver() {
+function stopObserving() {
     observer.disconnect();
-}
-
-function resumeObserver() {
-    if (extensionContextInvalidated || !isExtensionContextValid()) {
-        return;
-    }
-    observer.observe(document.body, {
-        childList: true,
-        subtree: true
-    });
 }
 
 // Remove expired ratings, including professors the student never looks up again.
@@ -101,64 +91,27 @@ function cleanupStaleRatings() {
     })();
 }
 
-cleanupStaleRatings();
-resumeObserver();
+async function tryFindingProfessors(options = {}) {
+    const { forceRefresh = false } = options;
 
-function getCourseProfessorCells() {
-    const professorCells = [];
-
-    for (const row of document.querySelectorAll("tr")) {
-        // Instructor and meeting-place both use hideOnMobileCss; instructor is always first.
-        const hideOnMobileCells = row.querySelectorAll(":scope > .css-1p12g40-cellCss-hideOnMobileCss");
-        if (hideOnMobileCells.length === 0) {
-            continue;
-        }
-
-        professorCells.push(hideOnMobileCells[0]);
-
-        // Clear rating chrome from meeting-place cells if an older build tagged them.
-        for (let i = 1; i < hideOnMobileCells.length; i++) {
-            const cell = hideOnMobileCells[i];
-            if (cell.dataset.rtbypBound !== "true") {
-                continue;
-            }
-            const clean = cell.cloneNode(true);
-            clean.removeAttribute("data-rtbyp-url");
-            clean.removeAttribute("data-rtbyp-payload");
-            clean.removeAttribute("data-rtbyp-name");
-            clean.removeAttribute("data-rtbyp-bound");
-            clean.style.borderLeft = "";
-            clean.style.backgroundColor = "";
-            clean.style.paddingLeft = "";
-            clean.style.paddingTop = "";
-            clean.style.paddingBottom = "";
-            clean.style.borderRadius = "";
-            clean.style.color = "";
-            clean.style.cursor = "";
-            cell.replaceWith(clean);
-        }
+    // One pass at a time: a request during a pass runs once that pass is done.
+    if (ratingInProgress) {
+        rerunRequest = { forceRefresh: forceRefresh || Boolean(rerunRequest?.forceRefresh) };
+        return;
     }
 
-    return professorCells;
-}
+    ratingInProgress = true;
+    try {
+        await staleCacheCleanup;
+        await get_rating(university.findInstructors(), { force: forceRefresh });
+    } finally {
+        ratingInProgress = false;
+    }
 
-async function tryFindingProfessors(options = {}) {
-    await staleCacheCleanup;
-    const { forceRefresh = false } = options;
-    const path = window.location.pathname;
-    if (path.includes("courses/")) {
-        console.log("courses");
-        const professorCells = getCourseProfessorCells();
-        console.log(professorCells);
-        await get_rating(professorCells, { force: forceRefresh });
-        return;
-    } else if (path.includes("schedules/") || path.includes("currentschedule") || path.includes("cart")) {
-        console.log("schedules");
-        // const professorCells = getScheduleProfessorCells();
-        const professorCells = document.querySelectorAll(".css-14x2cgx-tabletDescrCss-descrCss > :nth-child(2)");
-        console.log(professorCells);
-        await get_rating(professorCells, { force: forceRefresh });
-        return;
+    if (rerunRequest) {
+        const next = rerunRequest;
+        rerunRequest = null;
+        await tryFindingProfessors(next);
     }
 }
 
@@ -171,7 +124,6 @@ function detectUrlChange() {
     }
 
     lastKnownUrl = currentUrl;
-    // console.log("URL changed, rerunning professor rating injection.");
     cleanupStaleRatings();
 
     // Run immediately and then again shortly after to catch async SPA renders.
@@ -196,3 +148,11 @@ history.replaceState = function(...args) {
     detectUrlChange();
     return result;
 };
+
+cleanupStaleRatings();
+observer.observe(document.body, {
+    childList: true,
+    subtree: true
+});
+// Rate anything that was on the page before the observer started.
+scheduleFindProfessors();

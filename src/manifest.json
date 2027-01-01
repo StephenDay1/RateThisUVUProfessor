@@ -1,14 +1,16 @@
 {
-    "name": "Rate This UVU Professor",
-    "description": "Integration of Rate My Professors into UVU's Schedule Planner.",
-    "version": "1.2.0",
+    "name": "Rate This University Professor",
+    "description": "Rate My Professors scores inside your university's class registration. Supports UVU and SLCC.",
+    "version": "2.0.0",
     "manifest_version": 3,
     "browser_specific_settings": {
         "gecko": {
             "id": "rate-this-uvu-professor@stephen-day1.github.io",
             "strict_min_version": "140.0",
             "data_collection_permissions": {
-                "required": ["websiteContent"]
+                "required": [
+                    "websiteContent"
+                ]
             }
         }
     },
@@ -23,29 +25,22 @@
         "128": "images/Logo.png"
     },
     "permissions": [
-        "storage"
+        "storage",
+        "scripting"
     ],
     "host_permissions": [
         "https://www.ratemyprofessors.com/*"
     ],
+    "optional_host_permissions": [
+        "https://uvu.collegescheduler.com/*",
+        "https://lbforms.slcc.edu/*"
+    ],
     "background": {
-        "service_worker": "scripts/scrape.js",
-        "scripts": ["scripts/scrape.js"]
-    },
-    "content_scripts": [
-        {
-            "js": [
-                "banner/promotion-banner.js",
-                "scripts/get_rating.js",
-                "scripts/main.js"
-            ],
-            "css": [
-                "scripts/injected-styles.css"
-            ],
-            "matches": [
-                "https://uvu.collegescheduler.com/*"
-            ],
-            "run_at": "document_end"
-        }
-    ]
+        "service_worker": "scripts/background.js",
+        "scripts": [
+            "universities/universities.js",
+            "scripts/university_access.js",
+            "scripts/scrape.js"
+        ]
+    }
 }

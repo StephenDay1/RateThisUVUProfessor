@@ -2,7 +2,7 @@
 chrome.runtime.onMessage.addListener((request, sender, sendResponse) => {
     if (request.action === "findProfessor") {
         // We call the async function here instead of making the listener async
-        fetchRating(request.name)
+        fetchRating(request.name, request.schoolId)
             .then(rating => {
                 // console.log(`Sending back rating: ${rating}`);
                 sendResponse({ rating: rating });
@@ -33,9 +33,10 @@ function normalizeScore(value, decimals = 1) {
     return Math.round((numeric + Number.EPSILON) * factor) / factor;
 }
 
-async function fetchRating(fullName) {
+// schoolId is the number in a school's Rate My Professors URL, e.g. 18458 for UVU.
+async function fetchRating(fullName, schoolId) {
     const endpoint = "https://www.ratemyprofessors.com/graphql";
-    const schoolID = "U2Nob29sLTE4NDU4"; // UVU (School-18458)
+    const schoolID = btoa(`School-${schoolId}`);
     const requestHeaders = {
         'Content-Type': 'application/json',
         'Authorization': 'Basic d2ViOndlYg==',
@@ -43,7 +44,7 @@ async function fetchRating(fullName) {
     };
 
     // 1. CLEAN THE NAME
-    // UVU uses "Last, First"; also support "First Last"
+    // Supports "Last, First" and "First Last"
     let firstName;
     let lastName;
     const trimmedName = fullName.trim();
@@ -90,7 +91,7 @@ async function fetchRating(fullName) {
                                             tagName
                                             tagCount
                                         }
-                                        school { name }
+                                        school { id name }
                                     }
                                 }
                             }
@@ -112,7 +113,8 @@ async function fetchRating(fullName) {
             debugLog("rmpSearch result:", result);
 
             if (!result || !result.data || !result.data.newSearch) return [];
-            return result.data.newSearch.teachers.edges;
+            // With no match at this school, RMP falls back to professors at other schools.
+            return result.data.newSearch.teachers.edges.filter(({ node }) => node.school?.id === schoolID);
         } catch (err) {
             console.error("GraphQL Fetch Error:", err);
             return [];

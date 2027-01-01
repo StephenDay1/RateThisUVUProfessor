@@ -33,14 +33,20 @@ async function getBannerClosedStatus() {
 
 // Create the promotion banner and add it to the page.
 function createPromotionBanner() {
+    const { parentSelector, position, background, color } = university.banner;
+    const parent = document.querySelector(parentSelector);
+    if (!parent) {
+        return;
+    }
+
     const promotionBanner = document.createElement("article");
     promotionBanner.classList.add("promotion-banner");
     promotionBanner.innerHTML = `
-        <p style="margin-right: 10px; margin-bottom: 0;">Enjoying <span style="font-weight: bold;">Rate This UVU Professor</span>? Consider leaving a review or sharing it with a friend!</p>
+        <p style="margin-right: 10px; margin-bottom: 0;">Enjoying <span style="font-weight: bold;">Rate This University Professor</span>? Consider leaving a review or sharing it with a friend!</p>
     `;
     promotionBanner.style.position = "fixed";
     promotionBanner.style.zIndex = "2147483647";
-    promotionBanner.style.bottom = "0";
+    promotionBanner.style[position] = "0";
     promotionBanner.style.left = "0";
     promotionBanner.style.width = "100%";
     promotionBanner.style.padding = "10px";
@@ -48,15 +54,15 @@ function createPromotionBanner() {
     promotionBanner.style.display = "flex";
     promotionBanner.style.justifyContent = "center";
     promotionBanner.style.alignItems = "center";
-    promotionBanner.style.color = "#000";
-    promotionBanner.style.backgroundColor = "rgb(62, 138, 73)";
+    promotionBanner.style.color = color;
+    promotionBanner.style.backgroundColor = background;
 
     const linkButton = document.createElement("button");
     // TODO: add arrow icon to button
     linkButton.innerHTML = "Chrome Web Store <span style='font-size: 12px;'>➤</span>";
-    linkButton.style.color = "#000";
-    linkButton.style.backgroundColor = "rgb(62, 138, 73)";
-    linkButton.style.border = "1px solid #000";
+    linkButton.style.color = color;
+    linkButton.style.backgroundColor = background;
+    linkButton.style.border = `1px solid ${color}`;
     linkButton.style.borderRadius = "5px";
     linkButton.style.padding = "5px 10px";
     linkButton.style.fontSize = "14px";
@@ -77,10 +83,8 @@ function createPromotionBanner() {
     closeButton.style.position = "absolute";
     closeButton.style.top = "0";
     closeButton.style.right = "0";
-    closeButton.style.color = "#000";
+    closeButton.style.color = color;
     closeButton.style.backgroundColor = "transparent";
-    // closeButton.style.border = "#000 1px solid";
-    // closeButton.style.borderRadius = "5px";
     closeButton.style.border = "none";
     closeButton.style.padding = "0px 10px";
     closeButton.style.fontSize = "20px";
@@ -92,10 +96,7 @@ function createPromotionBanner() {
     });
     promotionBanner.appendChild(closeButton);
 
-    const header = document.getElementsByClassName('navbar');
-    if (header && header.length > 0) {
-        header.item(0).appendChild(promotionBanner);
-    }
+    parent.appendChild(promotionBanner);
 }
 
 async function tryApplyPromotionBanner() {
