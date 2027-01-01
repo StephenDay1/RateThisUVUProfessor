@@ -172,6 +172,26 @@ function professorSearchUrl(professorName) {
     return `https://www.ratemyprofessors.com/search/professors?q=${encodeURIComponent(professorName)}&sid=${university.rmpSchoolId}`;
 }
 
+/** A professor's Rate My Professors profile URL, or null if they don't have one. */
+async function findProfessorPage(professorName) {
+    try {
+        const cacheKey = ratingCacheKey(professorName);
+        const stored = (await chrome.storage.local.get(cacheKey))[cacheKey];
+        if (stored?.url) {
+            return stored.url;
+        }
+        const response = await chrome.runtime.sendMessage({
+            action: "findProfessor",
+            name: professorName,
+            schoolId: university.rmpSchoolId
+        });
+        return response?.rating?.url || null;
+    } catch (err) {
+        console.error("Could not find the professor's page:", err);
+        return null;
+    }
+}
+
 /** Rates a list of { element, name, isBox } from the current university's findInstructors(). */
 async function get_rating(instructors, options = {}) {
     const { force = false } = options;

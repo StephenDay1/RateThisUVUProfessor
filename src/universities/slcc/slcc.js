@@ -57,3 +57,43 @@ function slccInstructorName(link) {
     copy.querySelectorAll(".faculty-primary-indicator").forEach((label) => label.remove());
     return copy.textContent.trim();
 }
+
+// Adds a Rate My Professors link to the contact card that opens when a name is clicked.
+// Banner reuses one card element, so the link is updated each time the card opens.
+let slccCardName = null;
+
+document.addEventListener("click", (event) => {
+    const link = event.target.closest?.("a.email");
+    if (link && !link.closest(".profileCard")) {
+        slccCardName = slccInstructorName(link);
+        // Banner opens the card in its own click handler, which runs after this one.
+        setTimeout(() => slccAddCardLink(slccCardName), 0);
+    }
+}, true);
+
+async function slccAddCardLink(name) {
+    const card = Array.from(document.querySelectorAll(".profileCard"))
+        .find((element) => element.getClientRects().length > 0);
+    const info = card?.querySelector(".info");
+    if (!info || UNASSIGNED_NAMES.has(name) || !isExtensionContextValid()) {
+        return;
+    }
+
+    let pageLink = info.querySelector(".rtup-page-link");
+    if (!pageLink) {
+        pageLink = document.createElement("a");
+        pageLink.className = "rtup-page-link";
+        pageLink.target = "_blank";
+        pageLink.rel = "noopener noreferrer";
+        info.append(pageLink);
+    }
+    pageLink.href = professorSearchUrl(name);
+    pageLink.textContent = "Search RMP";
+
+    const profileUrl = await findProfessorPage(name);
+    // Another professor's card may have opened in the meantime.
+    if (profileUrl && name === slccCardName) {
+        pageLink.href = profileUrl;
+        pageLink.textContent = "View RMP page";
+    }
+}

@@ -122,3 +122,22 @@
     vertical-align: top;
     border-radius: 4px;
 }
+
+.profileCard a.rtup-page-link,
+.profileCard a.rtup-page-link:visited {
+    display: inline-block;
+    margin-top: 8px;
+    padding: 5px 12px;
+    border-radius: 4px;
+    background-color: #1f4e8c;
+    color: #ffffff;
+    font-size: 13px;
+    font-weight: 600;
+    text-decoration: none;
+}
+
+.profileCard a.rtup-page-link:hover,
+.profileCard a.rtup-page-link:focus {
+    background-color: #163a69;
+    color: #ffffff;
+}

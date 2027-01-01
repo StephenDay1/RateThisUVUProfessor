@@ -1,11 +1,11 @@
 {
     "name": "Rate This University Professor",
     "description": "Rate My Professors scores inside your university's class registration. Supports UVU and SLCC.",
-    "version": "2.0.0",
+    "version": "2.1.0",
     "manifest_version": 3,
     "browser_specific_settings": {
         "gecko": {
-            "id": "rate-this-uvu-professor@stephen-day1.github.io",
+            "id": "rate-this-university-professor@stephen-day1.github.io",
             "strict_min_version": "140.0",
             "data_collection_permissions": {
                 "required": [

@@ -10,7 +10,7 @@ let rerunRequest = null;
 function isExtensionOwnedNode(node) {
     return Boolean(
         node?.nodeType === Node.ELEMENT_NODE &&
-        node.closest(".rtup-rating-popup, .promotion-banner")
+        node.closest(".rtup-rating-popup, .rtup-page-link, .promotion-banner")
     );
 }
 
